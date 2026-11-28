@@ -9,6 +9,8 @@
 
 #define UART1_TO_CDC_PKT_LEN_RX (CFG_TUD_CDC_RX_BUFSIZE)
 #define UART1_TO_CDC_PKT_LEN_TX (CFG_TUD_CDC_RX_BUFSIZE - 1) //Todo: 2 txdone, when sending a full 64-byte packet
+// Taken from the stream at once: TinyUSB chains the packets itself, while a worker round trip per packet caps the rate
+#define UART1_TO_CDC_CDC_TX_CHUNK 1024
 #define UART1_TO_CDC_IF_NUM     1
 #define DEFAULT_BUF_SIZE        (1024 * 16)
 
@@ -48,6 +50,7 @@ typedef struct {
     FuriHalSerialHandle* serial_handle;
     bool cdc_tx_idle;
     uint8_t data_buffer[UART1_TO_CDC_PKT_LEN_RX];
+    uint8_t cdc_tx_buffer[UART1_TO_CDC_CDC_TX_CHUNK];
     bool connected;
     uint32_t baudrate;
     Settings* settings;
@@ -190,11 +193,11 @@ static int32_t uart1_to_cdc_worker(void* context) {
         }
 
         if(events & WorkerEventCdcTx) {
-            length = furi_stream_buffer_receive(instance->tx_stream, instance->data_buffer, UART1_TO_CDC_PKT_LEN_TX, 0);
+            length = furi_stream_buffer_receive(instance->tx_stream, instance->cdc_tx_buffer, sizeof(instance->cdc_tx_buffer), 0);
             UART1_TO_CDC_LOG("UART Tx %ld", length);
             if(length > 0 && instance->connected) {
                 instance->cdc_tx_idle = false;
-                if(!furi_hal_cdc_send(UART1_TO_CDC_IF_NUM, instance->data_buffer, length)) {
+                if(!furi_hal_cdc_send(UART1_TO_CDC_IF_NUM, instance->cdc_tx_buffer, length)) {
                     if(furi_stream_buffer_bytes_available(instance->tx_stream) > 0) {
                         furi_thread_flags_set(furi_thread_get_id(instance->thread), WorkerEventCdcTx);
                     } else {

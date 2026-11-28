@@ -10,6 +10,8 @@
 
 #define PIO_DEBUG_RX_TO_CDC_PKT_LEN_RX (CFG_TUD_CDC_RX_BUFSIZE)
 #define PIO_DEBUG_RX_TO_CDC_PKT_LEN_TX (CFG_TUD_CDC_RX_BUFSIZE - 1) //Todo: 2 txdone, when sending a full 64-byte packet
+// Taken from the stream at once: TinyUSB chains the packets itself, while a worker round trip per packet caps the rate
+#define PIO_DEBUG_RX_TO_CDC_CDC_TX_CHUNK 1024
 #define PIO_DEBUG_RX_TO_CDC_IF_NUM     2
 
 #define DEFAULT_BAUD_RATE   (1500000UL)
@@ -41,6 +43,7 @@ typedef struct {
     FuriThread* thread;
     bool cdc_tx_idle;
     uint8_t data_buffer[PIO_DEBUG_RX_TO_CDC_PKT_LEN_RX];
+    uint8_t cdc_tx_buffer[PIO_DEBUG_RX_TO_CDC_CDC_TX_CHUNK];
     bool connected;
     bool pio_active;
     uint32_t baudrate;
@@ -132,11 +135,11 @@ static int32_t pio_debug_rx_to_cdc_worker(void* context) {
         }
 
         if(events & WorkerEventCdcTx) {
-            length = instance->pio_active ? uart_pio_rx_read(instance->data_buffer, PIO_DEBUG_RX_TO_CDC_PKT_LEN_TX, 0) : 0;
+            length = instance->pio_active ? uart_pio_rx_read(instance->cdc_tx_buffer, sizeof(instance->cdc_tx_buffer), 0) : 0;
             PIO_DEBUG_RX_TO_CDC_LOG("UART Tx %d", length);
             if(length > 0 && instance->connected) {
                 instance->cdc_tx_idle = false;
-                if(!furi_hal_cdc_send(PIO_DEBUG_RX_TO_CDC_IF_NUM, instance->data_buffer, length)) {
+                if(!furi_hal_cdc_send(PIO_DEBUG_RX_TO_CDC_IF_NUM, instance->cdc_tx_buffer, length)) {
                     if(instance->pio_active && uart_pio_rx_bytes_available() > 0) {
                         furi_thread_flags_set(furi_thread_get_id(instance->thread), WorkerEventCdcTx);
                     } else {
